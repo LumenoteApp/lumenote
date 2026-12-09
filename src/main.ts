@@ -4,6 +4,7 @@ import { LOOKS, NOTE_STYLES, settingsForLook, type Settings } from './looks';
 import { Renderer } from './render/Renderer';
 import { Audio, Player } from './audio/Player';
 import { LiveInput } from './live';
+import { Practice, type PracticeHands, type PracticeMatch } from './practice';
 import { exportVideo, exportWindow, keyRangeFor } from './export';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -32,6 +33,8 @@ audio.volume = Number(localStorage.getItem('lumenote.v2.volume') ?? 0.9);
 const player = new Player(audio);
 const live = new LiveInput(audio);
 player.midi = live;
+const practice = new Practice(player);
+live.onNote = (pitch) => practice.press(pitch);
 let song: Song | null = null;
 
 // ------------------------------------------------------------------ render loop
@@ -50,6 +53,7 @@ function tick(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   live.prune(settings.fall + 1);
+  practice.update();
   renderer.frame(player.time, dt, live.notes, live.now());
   updateTransport();
   requestAnimationFrame(tick);
@@ -71,10 +75,13 @@ function loadSong(s: Song) {
   song = s;
   renderer.setSong(s);
   player.load(s, exportWindow(s, settings).t0);
+  practice.setSong(s);
   fit();
   $('empty').hidden = true;
   $('transport').hidden = false;
   $<HTMLButtonElement>('btn-export').disabled = false;
+  $<HTMLButtonElement>('btn-practice').disabled = false;
+  practiceStatus();
   $('song-name').textContent = s.name;
   $('dur').textContent = fmt(s.end);
   void audio.ensure().catch(() => toast('Piano sound could not load (offline?). Visuals still work.'));
@@ -111,8 +118,17 @@ const playIcon = $('play-icon');
 
 function togglePlay() {
   if (!song) return;
-  if (player.playing) player.pause();
+  // While practice waits for you, pause means: stop waiting, stay here.
+  if (practice.waiting) practice.release();
+  else if (player.playing) player.pause();
   else void player.play();
+}
+
+/** Every seek goes through here so visuals and practice follow. */
+function seekTo(t: number) {
+  player.seek(t);
+  renderer.reset();
+  practice.sync();
 }
 $('btn-play').onclick = togglePlay;
 player.onEnd = () => renderer.reset();
@@ -121,8 +137,7 @@ seek.addEventListener('input', () => {
   seeking = true;
   if (!song) return;
   const t0 = exportWindow(song, settings).t0;
-  player.seek(t0 + (Number(seek.value) / 1000) * (song.end - t0));
-  renderer.reset();
+  seekTo(t0 + (Number(seek.value) / 1000) * (song.end - t0));
 });
 seek.addEventListener('change', () => (seeking = false));
 
@@ -150,8 +165,12 @@ window.addEventListener('keydown', (e) => {
     togglePlay();
   } else if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') {
     if (!song) return;
-    player.seek(player.time + (e.code === 'ArrowRight' ? 5 : -5));
-    renderer.reset();
+    seekTo(player.time + (e.code === 'ArrowRight' ? 5 : -5));
+  } else if (e.code === 'Backspace') {
+    e.preventDefault();
+    rewind();
+  } else if (e.code === 'KeyP') {
+    if (song) practice.setEnabled(!practice.enabled);
   } else if (e.code === 'KeyF') {
     if (document.fullscreenElement) void document.exitFullscreen();
     else void document.documentElement.requestFullscreen();
@@ -172,6 +191,55 @@ function wake() {
 window.addEventListener('pointermove', wake);
 window.addEventListener('pointerdown', wake);
 
+// ------------------------------------------------------------------ practice
+
+const practiceBtn = $<HTMLButtonElement>('btn-practice');
+const practiceBar = $('practice');
+const prStatus = $('pr-status');
+
+function practiceStatus() {
+  practiceBtn.classList.toggle('on', practice.enabled);
+  practiceBar.hidden = !practice.enabled || !song;
+  prStatus.classList.toggle('wait', practice.waiting);
+  prStatus.querySelector('.label')!.textContent = practice.waiting ? 'Your turn' : 'Play along';
+  for (const b of $('pr-hands').children) (b as HTMLElement).classList.toggle('on', (b as HTMLElement).dataset.v === practice.hands);
+  for (const b of $('pr-match').children) (b as HTMLElement).classList.toggle('on', (b as HTMLElement).dataset.v === practice.match);
+}
+practice.onChange = practiceStatus;
+
+practiceBtn.onclick = async () => {
+  if (!song) return;
+  const on = !practice.enabled;
+  practice.setEnabled(on);
+  if (!on) return;
+  if (!live.enabled) await connectMidi();
+  if (!live.connected) toast('Practice listens to your MIDI keyboard. Connect one to play along.');
+  else toast('Press play. The song waits at each of your notes until you play them.');
+};
+$('pr-hands').addEventListener('click', (e) => {
+  const v = (e.target as HTMLElement).closest('button')?.dataset.v;
+  if (v) practice.setHands(v as PracticeHands);
+});
+$('pr-match').addEventListener('click', (e) => {
+  const v = (e.target as HTMLElement).closest('button')?.dataset.v;
+  if (v) practice.setMatch(v as PracticeMatch);
+});
+
+/** Jump back a bit. In practice mode it lands just before one of your chords and keeps going. */
+function rewind() {
+  if (!song) return;
+  const t0 = exportWindow(song, settings).t0;
+  const resume = player.playing || practice.waiting;
+  const target = practice.enabled ? practice.rewindTarget(5, t0) : Math.max(t0, player.time - 5);
+  seekTo(target);
+  if (resume && !player.playing) void player.play();
+}
+$('pr-back').onclick = rewind;
+live.onSoftPedal = () => {
+  if (practice.enabled) rewind();
+};
+practiceStatus();
+
 // ------------------------------------------------------------------ live MIDI
 
 const midiBtn = $('btn-midi');
@@ -180,23 +248,30 @@ const midiIn = $<HTMLSelectElement>('midi-in');
 const midiOut = $<HTMLSelectElement>('midi-out');
 const midiLocal = $<HTMLInputElement>('midi-local');
 
-function options(sel: HTMLSelectElement, first: [string, string], ports: { id: string; name: string }[], value: string) {
+function options(sel: HTMLSelectElement, first: [string, string][], ports: { id: string; name: string }[], value: string) {
   sel.replaceChildren(
-    ...[first, ...ports.map((p): [string, string] => [p.id, p.name])].map(([v, label]) => new Option(label, v)),
+    ...[...first, ...ports.map((p): [string, string] => [p.id, p.name])].map(([v, label]) => new Option(label, v)),
   );
   // Keep a saved choice visible even while that device is unplugged.
   if (value && ![...sel.options].some((o) => o.value === value)) sel.add(new Option('(not connected)', value));
-  sel.value = value || first[0];
+  sel.value = value || first[0][0];
 }
 
 function midiStatus() {
   midiBtn.classList.toggle('on', live.connected);
   const n = live.devices.length;
-  midiBtn.querySelector('.label')!.textContent = !live.connected ? 'Keyboard' : n > 1 ? `${n} keyboards` : live.devices[0];
+  const off = live.prefs.input === 'none';
+  midiBtn.querySelector('.label')!.textContent = off
+    ? 'MIDI in off'
+    : !live.connected
+      ? 'Keyboard'
+      : n > 1
+        ? `${n} keyboards`
+        : live.devices[0];
   const out = live.output?.name;
   midiBtn.title = (live.connected ? live.devices.join(', ') : 'Connect a MIDI keyboard') + (out ? ` · out: ${out}` : '');
-  options(midiIn, ['all', 'All keyboards'], live.inputs, live.prefs.input);
-  options(midiOut, ['', 'None'], live.outputs, live.prefs.output);
+  options(midiIn, [['all', 'All keyboards'], ['none', 'None']], live.inputs, live.prefs.input);
+  options(midiOut, [['', 'None']], live.outputs, live.prefs.output);
   midiLocal.checked = live.prefs.local;
   midiLocal.disabled = !live.output;
 }

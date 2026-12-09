@@ -388,6 +388,60 @@ select option {
   white-space: nowrap;
 }
 
+.btn.on {
+  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.practice {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 134px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 16px;
+  border-radius: 999px;
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.practice[hidden] {
+  display: none;
+}
+.practice .seg button {
+  flex: none;
+  padding: 5px 10px;
+  font-size: 12.5px;
+}
+.practice .btn {
+  padding: 6px 12px;
+  font-size: 12.5px;
+}
+.pr-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+  min-width: 112px;
+}
+.pr-status.wait {
+  color: var(--fg);
+}
+.pr-status.wait .led {
+  background: #fbbf24;
+  box-shadow: 0 0 10px #fbbf24;
+  animation: pr-pulse 1.1s ease-in-out infinite;
+}
+@keyframes pr-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
 dialog {
   border: 1px solid var(--line);
   background: rgba(14, 16, 24, 0.92);
@@ -481,6 +535,13 @@ dialog h2 {
 @media (max-width: 640px) {
   .actions .btn:not(.primary):not(#btn-look) {
     display: none;
+  }
+  .practice {
+    flex-wrap: wrap;
+    justify-content: center;
+    white-space: normal;
+    border-radius: 18px;
+    width: calc(100vw - 24px);
   }
   .panel {
     left: 12px;

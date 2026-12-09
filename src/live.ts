@@ -30,7 +30,12 @@ export class LiveInput {
   enabled = false;
   prefs = loadPrefs();
   onChange: () => void = () => {};
+  /** Every key press from a keyboard (practice mode listens here). */
+  onNote: (pitch: number, velocity: number) => void = () => {};
+  /** Soft (left) pedal pressed down. */
+  onSoftPedal: () => void = () => {};
 
+  private soft = false;
   private held = new Map<number, { note: LiveNote; voice: Voice | null }>();
   private sustained = new Map<number, Voice[]>();
   private pedal = false;
@@ -69,6 +74,9 @@ export class LiveInput {
   }
 
   setInput(id: string) {
+    // Release anything still held, or it would hang once we stop listening.
+    for (const pitch of [...this.held.keys()]) this.up(pitch);
+    this.setPedal(false);
     this.prefs.input = id;
     this.savePrefs();
     this.bind();
@@ -110,10 +118,12 @@ export class LiveInput {
     this.inputs = ports(this.access.inputs);
     this.outputs = ports(this.access.outputs);
     // A saved keyboard that is not plugged in: listen to everything until it comes back.
-    const only = this.inputs.some((p) => p.id === this.prefs.input) ? this.prefs.input : 'all';
+    // 'none' turns MIDI in off completely.
+    const only =
+      this.prefs.input === 'none' || this.inputs.some((p) => p.id === this.prefs.input) ? this.prefs.input : 'all';
     this.devices = [];
     for (const input of this.access.inputs.values()) {
-      const use = input.state === 'connected' && (only === 'all' || input.id === only);
+      const use = only !== 'none' && input.state === 'connected' && (only === 'all' || input.id === only);
       input.onmidimessage = use ? (e) => e.data && this.message(e.data, input.name ?? '') : null;
       if (use) this.devices.push(input.name || 'MIDI input');
     }
@@ -125,9 +135,15 @@ export class LiveInput {
     const type = d[0] & 0xf0;
     const isNote = type === 0x90 || type === 0x80;
     const isPedal = type === 0xb0 && d[1] === 64;
+    const isSoft = type === 0xb0 && d[1] === 67;
     if (type === 0x90 && d[2] > 0) this.down(d[1], d[2] / 127);
     else if (isNote) this.up(d[1]);
     else if (isPedal) this.setPedal(d[2] >= 64);
+    else if (isSoft) {
+      const down = d[2] >= 64;
+      if (down && !this.soft) this.onSoftPedal();
+      this.soft = down;
+    }
     // Thru, but not back into the keyboard we are playing (it already sounds).
     const out = this.output;
     if (out && (isNote || isPedal) && out.name !== from) this.send([d[0], d[1], d[2]]);
@@ -144,6 +160,7 @@ export class LiveInput {
     const voice =
       this.localSound && piano && this.audio.ctx?.state === 'running' ? piano.play(pitch, velocity, this.audio.now) : null;
     this.held.set(pitch, { note, voice });
+    this.onNote(pitch, velocity);
   }
 
   up(pitch: number) {

@@ -19,6 +19,7 @@
         <div class="actions">
           <button id="btn-open" class="btn">Open MIDI</button>
           <button id="btn-midi" class="btn pill" title="Connect a MIDI keyboard"><span class="led"></span><span class="label">Keyboard</span></button>
+          <button id="btn-practice" class="btn" disabled title="Practice: the song waits until you play your notes (P)">Practice</button>
           <button id="btn-look" class="btn">Look</button>
           <button id="btn-export" class="btn primary" disabled>Export video</button>
         </div>
@@ -79,6 +80,21 @@
         <span id="dur" class="time">0:00</span>
         <span id="song-name" class="song"></span>
       </footer>
+
+      <div id="practice" class="practice" hidden>
+        <span id="pr-status" class="pr-status"><span class="led"></span><span class="label">Play along</span></span>
+        <div id="pr-hands" class="seg" data-name="hands">
+          <button data-v="left">Left</button>
+          <button data-v="both">Both</button>
+          <button data-v="right">Right</button>
+        </div>
+        <div id="pr-match" class="seg" data-name="match">
+          <button data-v="any" title="Any key moves the song on">Any key</button>
+          <button data-v="rough" title="The right notes in any octave, about half of a chord is enough">Roughly</button>
+          <button data-v="exact" title="Every note of the chord, in the right octave">Exact</button>
+        </div>
+        <button id="pr-back" class="btn" title="Back 5 seconds (Backspace or the soft pedal)">&#8634; Back</button>
+      </div>
     </div>
 
     <dialog id="export">

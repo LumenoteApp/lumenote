@@ -1,4 +1,4 @@
-import type { Song } from '../midi';
+import type { Note, Song } from '../midi';
 import { loadSamples, Piano, type Voice } from './Piano';
 import type { LiveInput } from '../live';
 
@@ -46,6 +46,8 @@ export class Player {
   onEnd: () => void = () => {};
   /** MIDI out for song playback (and whether the built-in piano should still sound). */
   midi: LiveInput | null = null;
+  /** Notes to leave silent (practice mode: the part you play yourself). */
+  skip: ((n: Note) => boolean) | null = null;
 
   constructor(private audio: Audio) {}
 
@@ -115,6 +117,7 @@ export class Player {
     while (this.cursor < notes.length && notes[this.cursor].start < horizon) {
       const n = notes[this.cursor++];
       if (n.start < t - 0.05) continue;
+      if (this.skip?.(n)) continue;
       this.midi?.playNote(n.pitch, n.velocity, n.start - t, n.soundEnd - t);
       if (this.midi && !this.midi.localSound) continue;
       if (!piano || ctx.state !== 'running') continue;
